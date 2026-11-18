@@ -228,6 +228,7 @@ const CHECKS = [
 { id:'kcp_numtreat', group:'KCP', label:'Number treatment', defaultOn:true },
 { id:'kcp_currency', group:'KCP', label:'Currency', defaultOn:true },
 { id:'kcp_credit', group:'KCP', label:'Ending credit', defaultOn:true },
+{ id:'kcp_contractions', group:'KCP', label:'Contractions (사극)', defaultOn:true },
 { id:'net_mindur20', group:'Netflix', label:'Min duration 20 frames', defaultOn:true },
 { id:'net_mindur25', group:'Netflix', label:'Min duration 25 frames', defaultOn:true },
 { id:'net_maxdur7s', group:'Netflix', label:'Max duration 7 seconds', defaultOn:true },
@@ -235,6 +236,7 @@ const CHECKS = [
 { id:'net_char42', group:'Netflix', label:'Character limit: 42', defaultOn:true },
 { id:'net_rs2210', group:'Netflix', label:'Reading speed: 22.10', defaultOn:true },
 { id:'net_gap3to11', group:'Netflix', label:'3-11 frame gap', defaultOn:true },
+{ id:'net_gap3to15', group:'Netflix', label:'3-15 frame gap', defaultOn:true },
 { id:'net_percent', group:'Netflix', label:'Use percent (%) sign', defaultOn:true },
 { id:'net_noitalics', group:'Netflix', label:'No italics in FN', defaultOn:true },
 { id:'net_ellipsis', group:'Netflix', label:'Missing ellipsis (…)', defaultOn:true },
@@ -801,6 +803,12 @@ errs.push(`Netflix Gap: ${gap}f (3-11f not allowed)`);
 allErrorsSet.add('Netflix Gap 3-11f');
 }
 }
+if (isChecked('net_gap3to15')) {
+if (gap >= 3 && gap <= 15) {
+errs.push(`Netflix Gap: ${gap}f (3-15f not allowed)`);
+allErrorsSet.add('Netflix Gap 3-15f');
+}
+}
 }
 }
 if (durF != null && durS != null) {
@@ -1159,6 +1167,20 @@ errs.push(`KCP Currency must be in dollars: ${m}`);
 allErrorsSet.add('KCP Currency (won)');
 });
 }
+if (isChecked('kcp_contractions')) {
+const text = stripTags(r.dialogue);
+const contractionRegex = new RegExp([
+String.raw`\b\w+n[’']t\b`,
+String.raw`\b\w+[’'](?:m|re|ve|ll|d)\b`,
+String.raw`\b(?:it|that|there|here|what|where|who|whom|whose|how|when|why|which|let|he|she|everything|nothing|something|anything|everyone|everybody|someone|somebody|anyone|anybody|nobody)[’']s\b`,
+String.raw`(?<!\w)(?:[’'](?:tis|twas|twill|em|til|cause|bout|fore)|ne[’']er|e[’']er|o[’']er|y[’']all|ya[’']ll)(?!\w)`
+].join('|'), 'gi');
+const found = text.match(contractionRegex) || [];
+found.forEach(m => {
+errs.push(`KCP Contraction: ${m}`);
+allErrorsSet.add('KCP Contractions (사극)');
+});
+}
 if (isChecked('coup_partial_italics') && r.partialItalic && !r.allTextItalic && r.italicPunctuation.length > 0) {
 errs.push(`Partial italics punctuation: ${r.italicPunctuation.join(', ')}`);
 allErrorsSet.add('Partial italics punctuation');
@@ -1337,10 +1359,21 @@ allErrorsSet.add('PCCW Number treatment');
 });
 if (isChecked('kcp_credit') && processed.length > 0) {
 const last = processed[processed.length - 1];
-const lastText = stripTags(last.dialogue);
-if (!/\(Subtitles provided by KOCOWA\.\)/i.test(lastText)) {
-last.errors.push('Missing KCP credit: (Subtitles provided by KOCOWA.)');
-allErrorsSet.add('KCP Missing ending credit');
+const lastText = stripTags(last.dialogue).trim();
+const requiredCredit = '(Subtitles are provided by KOCOWA.)';
+if (lastText !== requiredCredit) {
+last.errors.push(`KCP credit must be: ${requiredCredit}`);
+allErrorsSet.add('KCP Ending credit text');
+}
+if (last.startF != null && last.endF != null) {
+const lastDuration = framesToSec(last.endF - last.startF, fps);
+if (Math.abs(lastDuration - 2.0) > 0.0001) {
+last.errors.push(`KCP credit must be 2 seconds (${lastDuration.toFixed(2)}s)`);
+allErrorsSet.add('KCP Ending credit duration');
+}
+} else {
+last.errors.push('KCP credit duration cannot be determined');
+allErrorsSet.add('KCP Ending credit duration');
 }
 }
 if (isChecked('coup_credit') && processed.length > 0) {
