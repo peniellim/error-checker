@@ -216,6 +216,8 @@ const CHECKS = [
 { id:'pccw_ampm', group:'PCCW', label:'Time: am/pm without space', defaultOn:true },
 { id:'pccw_hyphen_middle', group:'PCCW', label:'Hyphen for dialogue exchange', defaultOn:true },
 { id:'pccw_uppercase', group:'PCCW', label:'All uppercase', defaultOn:true },
+{ id:'pccw_paren', group:'PCCW', label:'Parenthesis', defaultOn:true },
+{ id:'pccw_cps', group:'PCCW', label:'CPS (140 wpm)', defaultOn:true },
 { id:'kcp_mindur1s', group:'KCP', label:'Min duration 1 second', defaultOn:true },
 { id:'kcp_maxdur7s', group:'KCP', label:'Max duration 7 seconds', defaultOn:true },
 { id:'kcp_char42', group:'KCP', label:'Character limit: 42', defaultOn:true },
@@ -229,6 +231,7 @@ const CHECKS = [
 { id:'kcp_currency', group:'KCP', label:'Currency', defaultOn:true },
 { id:'kcp_credit', group:'KCP', label:'Ending credit', defaultOn:true },
 { id:'kcp_contractions', group:'KCP', label:'Contractions (사극)', defaultOn:true },
+{ id:'kcp_paren', group:'KCP', label:'Parenthesis', defaultOn:true },
 { id:'net_mindur20', group:'Netflix', label:'Min duration 20 frames', defaultOn:true },
 { id:'net_mindur25', group:'Netflix', label:'Min duration 25 frames', defaultOn:true },
 { id:'net_maxdur7s', group:'Netflix', label:'Max duration 7 seconds', defaultOn:true },
@@ -750,6 +753,7 @@ framesToSec(durF,fps)
 }
 return {
 rowNum: excelRow,
+colA: (row[0] != null && String(row[0]).trim() !== '') ? String(row[0]).trim() : String(excelRow),
 startTs,
 endTs,
 dialogue,
@@ -1181,6 +1185,39 @@ errs.push(`KCP Contraction: ${m}`);
 allErrorsSet.add('KCP Contractions (사극)');
 });
 }
+if (isChecked('pccw_paren')) {
+const plain = stripTags(r.dialogue);
+let depth = 0;
+for (const ch of plain) {
+if (ch === '(') depth++;
+else if (ch === ')') depth--;
+}
+if (plain.includes('(') && depth > 0) {
+errs.push('PCCW Missing closing parenthesis');
+allErrorsSet.add('PCCW Parenthesis');
+}
+}
+if (isChecked('pccw_cps') && durS != null && durS > 0) {
+const plain = stripTags(r.dialogue).trim();
+const wordCount = plain.split(/\s+/).filter(w => w.length > 0).length;
+const wpm = wordCount / (durS / 60);
+if (wpm > 140) {
+errs.push(`PCCW CPS: ${wpm.toFixed(0)} wpm (max 140)`);
+allErrorsSet.add('PCCW CPS (140 wpm)');
+}
+}
+if (isChecked('kcp_paren')) {
+const plain = stripTags(r.dialogue);
+let depth = 0;
+for (const ch of plain) {
+if (ch === '(') depth++;
+else if (ch === ')') depth--;
+}
+if (plain.includes('(') && depth > 0) {
+errs.push('KCP Missing closing parenthesis');
+allErrorsSet.add('KCP Parenthesis');
+}
+}
 if (isChecked('coup_partial_italics') && r.partialItalic && !r.allTextItalic && r.italicPunctuation.length > 0) {
 errs.push(`Partial italics punctuation: ${r.italicPunctuation.join(', ')}`);
 allErrorsSet.add('Partial italics punctuation');
@@ -1328,30 +1365,31 @@ if (isChecked('pccw_numtreat') && r.dialogue.trim() !== '') {
 const text = stripTags(r.dialogue);
 const isAllUppercase = text.length > 0 && /^[A-Z\s\d\p{P}]*$/u.test(text);
 if (!isAllUppercase) {
-const digitMatches = [...text.matchAll(/\b\d+(?:\.\d+)?(?:,\d{3})*(?:st|nd|rd|th)?\b/gi)];
-const wordMatches = [...text.matchAll(numberWordsRegex())];
-const totalNumbers = digitMatches.length + wordMatches.length;
-if (totalNumbers > 1) {
-digitMatches.forEach(m => {
-const match = m[0];
-const index = m.index;
-const isFirstWord = index === 0;
-const isFirstAfterPeriod = /\.\s+$/.test(text.slice(0, index));
-if (isFirstWord || isFirstAfterPeriod) {
-errs.push(`Spell out number`);
+const digitRegex = /\b\d+(?:,\d{3})*\b/g;
+let dm;
+while ((dm = digitRegex.exec(text)) !== null) {
+const raw = dm[0];
+const idx = dm.index;
+const before = text.slice(0, idx);
+const after = text.slice(idx + raw.length);
+if (/-$/.test(before) || /^-\d/.test(after)) continue;
+if (/(apollo|room|formula|catch-?)\s*$/i.test(before)) continue;
+if (/^\.\d/.test(after)) continue;
+if (/^\s*(?:a\.?\s*m\.?|p\.?\s*m\.?)\b/i.test(after)) continue;
+const value = parseInt(raw.replace(/,/g, ''), 10);
+if (value >= 1 && value <= 9) {
+errs.push(`PCCW Number must be spelled out: ${raw}`);
 allErrorsSet.add('PCCW Number treatment');
 }
-});
-wordMatches.forEach(m => {
-const match = m[0];
-const index = m.index;
-const isFirstWord = index === 0;
-const isFirstAfterPeriod = /\.\s+$/.test(text.slice(0, index));
-if (!isFirstWord && !isFirstAfterPeriod) {
-errs.push(`Should be in numeral`);
+}
+const wordRegex = numberWordsRegex();
+let wm;
+while ((wm = wordRegex.exec(text)) !== null) {
+const value = wordNumberToValue(wm[0]);
+if (value !== null && value >= 10) {
+errs.push(`PCCW Number must be numeral: ${wm[0]}`);
 allErrorsSet.add('PCCW Number treatment');
 }
-});
 }
 }
 }
@@ -1538,7 +1576,7 @@ const dialogueHtml =
 r.dialogueHtml ||
 escHtml(r.dialogue).replace(/\r?\n/g,'<br>');
 tr.innerHTML = `
-<td class="row-num">${r.rowNum}</td>
+<td class="row-num">${escHtml(r.colA)}</td>
 <td class="ts">${escHtml(r.startTs)}</td>
 <td class="ts">${escHtml(r.endTs)}</td>
 <td class="dialogue-cell">${dialogueHtml}</td>
